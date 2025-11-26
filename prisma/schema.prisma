@@ -1,0 +1,246 @@
+// This is your Prisma schema file,
+// learn more about it in the docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===========================
+// USER & AUTHENTICATION MODELS
+// ===========================
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  password      String?
+  role          UserRole  @default(STUDENT)
+  department    String?
+  isActive      Boolean   @default(true)
+  mfaEnabled    Boolean   @default(false)
+  emailVerified DateTime?
+  image         String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  // Relations
+  notices       Notice[]  @relation("AuthorNotices")
+  comments      Comment[]
+  notifications Notification[]
+  savedNotices  SavedNotice[]
+  approvals     NoticeApproval[]
+  
+  // NextAuth relations
+  accounts      Account[]
+  sessions      Session[]
+}
+
+enum UserRole {
+  ADMIN
+  PUBLISHER
+  APPROVER
+  STUDENT
+  GUEST
+}
+
+// NextAuth Models
+model Account {
+  id                String  @id @default(cuid())
+  userId            String
+  type              String
+  provider          String
+  providerAccountId String
+  refresh_token     String? @db.Text
+  access_token      String? @db.Text
+  expires_at        Int?
+  token_type        String?
+  scope             String?
+  id_token          String? @db.Text
+  session_state     String?
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([provider, providerAccountId])
+  @@index([userId])
+}
+
+model Session {
+  id           String   @id @default(cuid())
+  sessionToken String   @unique
+  userId       String
+  expires      DateTime
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+}
+
+model VerificationToken {
+  identifier String
+  token      String   @unique
+  expires    DateTime
+
+  @@unique([identifier, token])
+}
+
+// ===========================
+// NOTICE MODELS
+// ===========================
+
+model Notice {
+  id              String         @id @default(cuid())
+  title           String
+  content         String         @db.Text
+  excerpt         String?
+  category        String
+  department      String
+  priority        NoticePriority @default(NORMAL)
+  status          NoticeStatus   @default(DRAFT)
+  targetAudience  String[]
+  
+  publishDate     DateTime?
+  expiryDate      DateTime?
+  
+  authorId        String
+  author          User           @relation("AuthorNotices", fields: [authorId], references: [id])
+  
+  attachments     Attachment[]
+  comments        Comment[]
+  approvals       NoticeApproval[]
+  savedBy         SavedNotice[]
+  
+  views           Int            @default(0)
+  likes           Int            @default(0)
+  
+  isArchived      Boolean        @default(false)
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  
+  @@index([status, publishDate])
+  @@index([department, category])
+  @@index([priority, status])
+  @@index([authorId])
+}
+
+enum NoticePriority {
+  URGENT
+  NORMAL
+  LOW
+}
+
+enum NoticeStatus {
+  DRAFT
+  PENDING_APPROVAL
+  APPROVED
+  PUBLISHED
+  REJECTED
+  EXPIRED
+}
+
+model Attachment {
+  id        String   @id @default(cuid())
+  noticeId  String
+  notice    Notice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  
+  fileName  String
+  fileUrl   String
+  fileType  String
+  fileSize  Int
+  
+  createdAt DateTime @default(now())
+  
+  @@index([noticeId])
+}
+
+model Comment {
+  id        String   @id @default(cuid())
+  content   String   @db.Text
+  
+  noticeId  String
+  notice    Notice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  
+  authorId  String
+  author    User     @relation(fields: [authorId], references: [id])
+  
+  parentId  String?
+  parent    Comment? @relation("CommentReplies", fields: [parentId], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  replies   Comment[] @relation("CommentReplies")
+  
+  isApproved Boolean  @default(false)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@index([noticeId, createdAt])
+  @@index([authorId])
+}
+
+model NoticeApproval {
+  id         String         @id @default(cuid())
+  noticeId   String
+  notice     Notice         @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  
+  approverId String
+  approver   User           @relation(fields: [approverId], references: [id])
+  
+  status     ApprovalStatus
+  comments   String?        @db.Text
+  
+  createdAt  DateTime       @default(now())
+  
+  @@index([noticeId, status])
+  @@index([approverId])
+}
+
+enum ApprovalStatus {
+  APPROVED
+  REJECTED
+  CHANGES_REQUESTED
+}
+
+model SavedNotice {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  noticeId  String
+  notice    Notice   @relation(fields: [noticeId], references: [id], onDelete: Cascade)
+  
+  createdAt DateTime @default(now())
+  
+  @@unique([userId, noticeId])
+  @@index([userId])
+}
+
+model Notification {
+  id        String   @id @default(cuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  title     String
+  message   String   @db.Text
+  type      String
+  link      String?
+  
+  isRead    Boolean  @default(false)
+  createdAt DateTime @default(now())
+  
+  @@index([userId, isRead, createdAt])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  userId    String?
+  action    String
+  entity    String
+  entityId  String
+  details   Json?
+  ipAddress String?
+  createdAt DateTime @default(now())
+  
+  @@index([action, createdAt])
+  @@index([entityId])
+  @@index([userId])
+}
